@@ -125,12 +125,14 @@ contract LiquidityPoolTest is Test {
         vm.deal(address(pool), address(pool).balance + 1 ether);
 
         uint256 nonce = pool.nonces(signer);
-        bytes32 messageHash = keccak256(abi.encode(signer, rewardAmount, nonce));
+        bytes32 messageHash = keccak256(
+            abi.encode(signer, signer, rewardAmount, nonce, address(pool), block.chainid)
+        );
         (uint8 v, bytes32 r, bytes32 s) = vm.sign(privateKey, messageHash);
         bytes memory signature = abi.encodePacked(r, s, v);
 
         vm.prank(signer);
-        pool.claimReward(signer, rewardAmount, nonce, signature);
+        pool.claimReward(signer, signer, rewardAmount, nonce, signature);
 
         assertEq(pool.nonces(signer), nonce + 1);
         assertLt(pool.rewards(signer), (depositAmount * pool.REWARD_RATE()) / 100); // Rewards decreased
@@ -182,13 +184,15 @@ contract LiquidityPoolTest is Test {
         pool.deposit{value: depositAmount}();
 
         uint256 nonce = pool.nonces(user1);
-        bytes32 messageHash = keccak256(abi.encode(user1, excessiveReward, nonce));
+        bytes32 messageHash = keccak256(
+            abi.encode(user1, user1, excessiveReward, nonce, address(pool), block.chainid)
+        );
         (uint8 v, bytes32 r, bytes32 s) = vm.sign(1, messageHash);
         bytes memory signature = abi.encodePacked(r, s, v);
 
         vm.prank(user1);
         vm.expectRevert("Insufficient rewards");
-        pool.claimReward(user1, excessiveReward, nonce, signature);
+        pool.claimReward(user1, user1, excessiveReward, nonce, signature);
     }
 
     function test_RevertWhen_ClaimRewardInvalidNonce() public {
@@ -199,13 +203,15 @@ contract LiquidityPoolTest is Test {
         pool.deposit{value: depositAmount}();
 
         uint256 wrongNonce = pool.nonces(user1) + 1;
-        bytes32 messageHash = keccak256(abi.encode(user1, rewardAmount, wrongNonce));
+        bytes32 messageHash = keccak256(
+            abi.encode(user1, user1, rewardAmount, wrongNonce, address(pool), block.chainid)
+        );
         (uint8 v, bytes32 r, bytes32 s) = vm.sign(1, messageHash);
         bytes memory signature = abi.encodePacked(r, s, v);
 
         vm.prank(user1);
         vm.expectRevert("Invalid nonce");
-        pool.claimReward(user1, rewardAmount, wrongNonce, signature);
+        pool.claimReward(user1, user1, rewardAmount, wrongNonce, signature);
     }
 
     function test_RevertWhen_ClaimRewardInvalidSignature() public {
@@ -216,13 +222,15 @@ contract LiquidityPoolTest is Test {
         pool.deposit{value: depositAmount}();
 
         uint256 nonce = pool.nonces(user1);
-        bytes32 messageHash = keccak256(abi.encode(user1, rewardAmount, nonce));
+        bytes32 messageHash = keccak256(
+            abi.encode(user1, user1, rewardAmount, nonce, address(pool), block.chainid)
+        );
         (uint8 v, bytes32 r, bytes32 s) = vm.sign(2, messageHash); // Wrong private key
         bytes memory signature = abi.encodePacked(r, s, v);
 
         vm.prank(user1);
         vm.expectRevert("Invalid signature");
-        pool.claimReward(user1, rewardAmount, nonce, signature);
+        pool.claimReward(user1, user1, rewardAmount, nonce, signature);
     }
 
     function testDepositForResetsWithdrawalTimer() public {
@@ -297,15 +305,51 @@ contract LiquidityPoolTest is Test {
         vm.deal(address(pool), address(pool).balance + 1 ether);
 
         uint256 nonce = pool.nonces(signer);
-        bytes32 messageHash = keccak256(abi.encode(signer, rewardAmount, nonce));
+        bytes32 messageHash = keccak256(
+            abi.encode(signer, signer, rewardAmount, nonce, address(pool), block.chainid)
+        );
         (uint8 v, bytes32 r, bytes32 s) = vm.sign(privateKey, messageHash);
         bytes memory signature = abi.encodePacked(r, s, v);
 
         vm.prank(signer);
-        pool.claimReward(signer, rewardAmount, nonce, signature);
+        pool.claimReward(signer, signer, rewardAmount, nonce, signature);
 
         // Verify nonce was incremented only on success
         assertEq(pool.nonces(signer), nonce + 1);
+    }
+
+    function testClaimRewardViaRelayer() public {
+        uint256 depositAmount = 1 ether;
+        uint256 rewardAmount = 0.05 ether;
+
+        uint256 privateKey = 0x9ABC;
+        address signer = vm.addr(privateKey);
+        vm.deal(signer, 10 ether);
+
+        vm.prank(signer);
+        pool.deposit{value: depositAmount}();
+
+        vm.deal(address(pool), address(pool).balance + 1 ether);
+
+        uint256 nonce = pool.nonces(signer);
+        bytes32 messageHash = keccak256(
+            abi.encode(signer, signer, rewardAmount, nonce, address(pool), block.chainid)
+        );
+        (uint8 v, bytes32 r, bytes32 s) = vm.sign(privateKey, messageHash);
+        bytes memory signature = abi.encodePacked(r, s, v);
+
+        uint256 signerBalanceBefore = signer.balance;
+        uint256 relayerBalanceBefore = user2.balance;
+
+        vm.prank(user2);
+        pool.claimReward(signer, signer, rewardAmount, nonce, signature);
+
+        uint256 fee = rewardAmount / 10;
+        uint256 userAmount = rewardAmount - fee;
+
+        assertEq(pool.nonces(signer), nonce + 1);
+        assertEq(signer.balance, signerBalanceBefore + userAmount);
+        assertEq(user2.balance, relayerBalanceBefore);
     }
 
     receive() external payable {}
