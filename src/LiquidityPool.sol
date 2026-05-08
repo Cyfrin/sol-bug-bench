@@ -4,7 +4,6 @@ pragma solidity ^0.8.0;
 import "@openzeppelin/contracts/token/ERC20/extensions/ERC20Burnable.sol";
 import "@openzeppelin/contracts/access/Ownable.sol";
 import "@openzeppelin/contracts/utils/cryptography/ECDSA.sol";
-import "./StableCoin.sol";
 
 /**
  * @title PoolShare
@@ -112,21 +111,26 @@ contract LiquidityPool is Ownable {
      * @dev Claims accumulated rewards using cryptographic signature verification
      * This secure method prevents unauthorized claims while allowing flexibility
      * @param user The user claiming rewards
+     * @param recipient The address receiving the reward payout
      * @param amount The amount of rewards to claim
      * @param nonce The current nonce for replay protection
      * @param signature Cryptographic signature proving authorization
      */
     function claimReward(
         address user,
+        address recipient,
         uint256 amount,
         uint256 nonce,
         bytes memory signature
     ) external {
+        require(recipient != address(0), "Invalid recipient");
         require(rewards[user] >= amount, "Insufficient rewards");
         require(nonces[user] == nonce, "Invalid nonce");
 
         // Verify cryptographic signature to prevent unauthorized claims
-        bytes32 messageHash = keccak256(abi.encode(user, amount, nonce));
+        bytes32 messageHash = keccak256(
+            abi.encode(user, recipient, amount, nonce, address(this), block.chainid)
+        );
         address signer = ECDSA.recover(messageHash, signature);
         require(signer == user, "Invalid signature");
 
@@ -134,19 +138,19 @@ contract LiquidityPool is Ownable {
         uint256 fee = amount / 10; // 10% protocol fee
         uint256 userAmount = amount - fee;
 
+        rewards[user] -= amount;
+        nonces[user]++;
+
         // Transfer protocol fee to treasury
         (bool feeSuccess,) = owner().call{value: fee}("");
         require(feeSuccess, "Fee transfer failed");
 
         // Transfer remaining amount to user
-        (bool success,) = msg.sender.call{value: userAmount}("");
-        if (success) {
-            rewards[user] -= amount;
-            nonces[user]++;
+        (bool success,) = recipient.call{value: userAmount}("");
+        require(success, "Reward transfer failed");
 
-            // Emit event for tracking reward claims
-            emit RewardClaimed(user, userAmount);
-        }
+        // Emit event for tracking reward claims
+        emit RewardClaimed(user, userAmount);
     }
 
     /**
